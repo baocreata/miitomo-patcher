@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="BaoCreata">
+<title>Miitomo binary patcher</title>
+<style>
+:root{color-scheme:light dark;--bg:#f2f5f7;--fg:#14202b;--mut:#5b6b78;--card:#fff;--line:#d3dce3;--acc:#0f7b8a;--accfg:#fff;--bad:#b3261e;--ok:#1b7a3a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f171d;--fg:#e6edf2;--mut:#93a4b1;--card:#17222a;--line:#2b3a45;--acc:#4fc3d1;--accfg:#08181c;--bad:#ff8a80;--ok:#76d68f}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;max-width:720px;margin-inline:auto}
+h1{font-size:1.5rem;margin:.2em 0 .3em}
+h2{font-size:1.05rem;margin:0 0 .5em}
+p{margin:.4em 0}
+.m{color:var(--mut)}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+input,button{font:inherit}
+input[type=text]{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem}
+button{padding:9px 14px;border:0;border-radius:6px;background:var(--acc);color:var(--accfg);cursor:pointer;font-weight:600}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.row label{display:block;font-size:.85rem;color:var(--mut)}
+details{margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}
+.p{border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+.bad{color:var(--bad)}.ok{color:var(--ok)}
+#log div{padding:2px 0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<h1>Miitomo binary patcher</h1>
+<p class="m">Runs entirely in your browser. Load your own main Miitomo executable (<code>Payload/Miitomo.app/Miitomo</code> from your IPA). Nothing is uploaded and no game files are included here.</p>
+
+<section>
+  <h2>1. Load your binary</h2>
+  <input type="file" id="f">
+  <div id="info" class="m"></div>
+</section>
+
+<section>
+  <h2>2. Patch</h2>
+  <p class="m">The UIWebView <code>dealloc</code> call is patched to <code>release</code> automatically once your binary loads. Rename the download back to <code>Miitomo</code> before putting it in your IPA.</p>
+  <div id="list" class="m">No patches queued.</div>
+
+  <details>
+    <summary>Advanced: swap a dealloc selector load for release (other builds)</summary>
+    <p class="m">Open your binary in a disassembler, go to the UIWebView <code>dealloc</code> call, and copy the address of the <code>adrp</code> and the <code>ldr x1, [xN, #…]</code> that load the selector. The tool checks that the pair really loads the dealloc selector before changing it.</p>
+    <div class="row">
+      <div><label for="adrp">adrp address (hex)</label><input type="text" id="adrp" placeholder="0x100123450"></div>
+      <div><label for="ldr">ldr address (hex)</label><input type="text" id="ldr" placeholder="0x100123454"></div>
+    </div>
+    <button class="alt" id="swap" disabled>Queue selector swap</button>
+  </details>
+
+  <details>
+    <summary>Advanced: manual byte patch</summary>
+    <div class="row">
+      <div><label for="va">Address (hex)</label><input type="text" id="va" placeholder="0x100123454"></div>
+      <div><label for="orig">Expected bytes</label><input type="text" id="orig" placeholder="21 20 40 f9"></div>
+    </div>
+    <div class="row">
+      <div><label for="repl">Replacement bytes</label><input type="text" id="repl" placeholder="21 24 40 f9"></div>
+      <div style="align-self:end"><button class="alt" id="read" disabled>Read 4 bytes</button> <button class="alt" id="add" disabled>Queue</button></div>
+    </div>
+  </details>
+
+  <button id="go" disabled>Patch and download</button>
+  <p class="m">Patching invalidates the code signature. Re-sign when you sideload.</p>
+</section>
+
+<section><h2>Log</h2><div id="log"></div></section>
+
+<p class="m" style="text-align:center;margin-top:20px">Made by BaoCreata</p>
+
+<script>
+// Built-in patch: UIWebView dealloc call (ldr x1 selector load) now loads release. Format: {va, orig, repl}
+const PRESET = [{ va: '0x100682918', orig: '01 d9 44 f9', repl: '01 b9 45 f9' }];
+
+const $ = id => document.getElementById(id);
+const hx = n => '0x' + n.toString(16);
+const log = (t, c) => { const d = document.createElement('div'); d.textContent = t; if (c) d.className = c; $('log').prepend(d); };
+let u8, dv, cur, sel, name = 'Miitomo', patches = [];
+
+const bytesOf = s => { const h = s.replace(/[^0-9a-f]/gi, ''); const o = []; for (let i = 0; i + 1 < h.length; i += 2) o.push(parseInt(h.slice(i, i + 2), 16)); return o; };
+const fmt = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
+const w2b = w => [w & 255, (w >>> 8) & 255, (w >>> 16) & 255, (w >>> 24) & 255];
+const cstr = (o, max) => { let s = ''; for (let i = 0; i < max && u8[o + i]; i++) s += String.fromCharCode(u8[o + i]); return s; };
+
+function parse() {
+  const slices = [];
+  if (dv.getUint32(0) === 0xCAFEBABE) {
+    const n = dv.getUint32(4);
+    for (let i = 0; i < n; i++) { const o = 8 + i * 20; slices.push({ cpu: dv.getUint32(o), off: dv.getUint32(o + 8) }); }
+  } else slices.push({ cpu: dv.getUint32(4, true), off: 0 });
+  for (const s of slices) {
+    s.segs = []; s.secs = {};
+    if (dv.getUint32(s.off, true) !== 0xFEEDFACF) { s.bad = true; continue; }
+    let p = s.off + 32;
+    const nc = dv.getUint32(s.off + 16, true);
+    for (let i = 0; i < nc; i++) {
+      const cmd = dv.getUint32(p, true), sz = dv.getUint32(p + 4, true);
+      if (cmd === 0x19) {
+        s.segs.push({ va: Number(dv.getBigUint64(p + 24, true)), fo: Number(dv.getBigUint64(p + 40, true)), fs: Number(dv.getBigUint64(p + 48, true)) });
+        const ns = dv.getUint32(p + 64, true);
+        for (let j = 0; j < ns; j++) {
+          const q = p + 72 + j * 80;
+          s.secs[cstr(q, 16)] = { va: Number(dv.getBigUint64(q + 32, true)), size: Number(dv.getBigUint64(q + 40, true)), off: dv.getUint32(q + 48, true) };
+        }
+      }
+      p += sz;
+    }
+  }
+  return slices;
+}
+
+const v2o = va => { const g = cur.segs.find(g => va >= g.va && va < g.va + g.fs); return g ? cur.off + g.fo + (va - g.va) : -1; };
+const word = va => { const o = v2o(va); return o < 0 ? null : dv.getUint32(o, true); };
+
+function findSelectors() {
+  const mn = cur.secs.__objc_methname, sr = cur.secs.__objc_selrefs;
+  if (!mn || !sr) return null;
+  const strVA = n => { let st = 0; const o = cur.off + mn.off;
+    for (let i = 0; i <= mn.size; i++) if (i === mn.size || !u8[o + i]) { if (i > st && cstr(o + st, i - st) === n) return mn.va + st; st = i + 1; }
+    return 0; };
+  const slot = va => { if (!va) return 0;
+    for (let k = 0; k < sr.size / 8; k++) if (Number(dv.getBigUint64(cur.off + sr.off + k * 8, true)) === va) return sr.va + k * 8;
+    return 0; };
+  return { dealloc: slot(strVA('dealloc')), release: slot(strVA('release')) };
+}
+
+function render() {
+  $('list').innerHTML = '';
+  if (!patches.length) $('list').textContent = 'No patches queued.';
+  patches.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'p';
+    d.textContent = `${hx(p.va)}: ${p.orig}  →  ${p.repl}  `;
+    const b = document.createElement('button'); b.className = 'alt'; b.textContent = 'Remove';
+    b.onclick = () => { patches.splice(i, 1); render(); };
+    d.append(b); $('list').append(d);
+  });
+  $('go').disabled = !(cur && patches.length);
+}
+
+function queue(va, orig, repl) {
+  if (orig.length !== repl.length || !orig.length) return log('Expected and replacement bytes must be the same, non-zero length.', 'bad');
+  patches.push({ va, orig: fmt(orig), repl: fmt(repl) }); render();
+}
+
+$('f').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  name = file.name; const ab = await file.arrayBuffer();
+  u8 = new Uint8Array(ab); dv = new DataView(ab); cur = null;
+  let slices;
+  try { slices = parse(); } catch (x) { return log('Could not read this file as a Mach-O binary.', 'bad'); }
+  cur = slices.find(s => s.cpu === 0x0100000C && !s.bad);
+  if (!cur) { $('info').textContent = ''; return log('No 64-bit arm64 slice found. Use the main executable from the IPA.', 'bad'); }
+  sel = findSelectors();
+  $('info').innerHTML = `arm64 slice found (${slices.length} slice${slices.length > 1 ? 's' : ''} in file).` +
+    (sel ? `<br>dealloc selref: <code>${sel.dealloc ? hx(sel.dealloc) : 'not found'}</code><br>release selref: <code>${sel.release ? hx(sel.release) : 'not found'}</code>` : '<br>Selector tables not found.');
+  ['swap', 'read', 'add'].forEach(i => $(i).disabled = false);
+  log(`Loaded ${name}.`, 'ok');
+  PRESET.forEach(p => {
+    const va = parseInt(p.va, 16), o = v2o(va), exp = bytesOf(p.orig);
+    if (o >= 0 && exp.every((b, i) => u8[o + i] === b)) { queue(va, exp, bytesOf(p.repl)); log('Built-in patch matches this binary. Ready to patch.', 'ok'); }
+    else log('Built-in patch does not match this binary (different build, or already patched). Use the advanced options.', 'bad');
+  });
+  render();
+};
+
+$('read').onclick = () => {
+  const va = parseInt($('va').value, 16), w = word(va);
+  if (w === null) return log('Address is outside the file-backed segments.', 'bad');
+  $('orig').value = fmt(w2b(w));
+};
+
+$('add').onclick = () => {
+  const va = parseInt($('va').value, 16);
+  if (!(va >= 0) || v2o(va) < 0) return log('Address is not valid for this binary.', 'bad');
+  queue(va, bytesOf($('orig').value), bytesOf($('repl').value));
+};
+
+$('swap').onclick = () => {
+  if (!sel || !sel.dealloc || !sel.release) return log('This binary has no dealloc/release selref to work with.', 'bad');
+  const a = parseInt($('adrp').value, 16), l = parseInt($('ldr').value, 16);
+  const wa = word(a), wl = word(l);
+  if (wa === null || wl === null) return log('One of the addresses is outside the binary.', 'bad');
+  if (((wa & 0x9F000000) >>> 0) !== 0x90000000) return log('No adrp at the first address.', 'bad');
+  if (((wl & 0xFFC00000) >>> 0) !== 0xF9400000) return log('No 64-bit ldr (immediate offset) at the second address.', 'bad');
+  let imm = (((wa >>> 5) & 0x7FFFF) << 2) | ((wa >>> 29) & 3);
+  if (imm & 0x100000) imm -= 0x200000;
+  const aPage = a - (a % 4096), page = aPage + imm * 4096;
+  const rn = (wl >>> 5) & 31, rt = wl & 31, rd = wa & 31;
+  const target = page + ((wl >>> 10) & 0xFFF) * 8;
+  if (rd !== rn) return log('That adrp and ldr use different registers, so they are not a pair.', 'bad');
+  if (target !== sel.dealloc) return log(`That pair loads ${hx(target)}, not the dealloc selref ${hx(sel.dealloc)}. Patch not queued.`, 'bad');
+  const t = sel.release, tp = t - (t % 4096);
+  const nl = (0xF9400000 | (((t % 4096) / 8) << 10) | (rn << 5) | rt) >>> 0;
+  queue(l, w2b(wl), w2b(nl));
+  if (tp !== page) {
+    const d = (tp - aPage) / 4096, u = d < 0 ? d + 0x200000 : d;
+    const na = (0x90000000 | ((u & 3) << 29) | (((u >>> 2) & 0x7FFFF) << 5) | rd) >>> 0;
+    queue(a, w2b(wa), w2b(na));
+    log('The release selref is on a different page, so the adrp is patched too. If other code reuses that register as a page base, this could misbehave.', 'bad');
+  }
+};
+
+$('go').onclick = () => {
+  const out = new Uint8Array(u8);
+  for (const p of patches) {
+    const o = v2o(p.va), exp = bytesOf(p.orig), rep = bytesOf(p.repl);
+    if (o < 0 || exp.some((b, i) => out[o + i] !== b)) return log(`${hx(p.va)}: bytes in this file do not match the expected ones. Nothing was written, so this is probably a different build.`, 'bad');
+    rep.forEach((b, i) => out[o + i] = b);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([out], { type: 'application/octet-stream' }));
+  a.download = name + '-patched'; a.click();
+  log(`Applied ${patches.length} patch${patches.length > 1 ? 'es' : ''}. Downloaded ${name}-patched.`, 'ok');
+};
+</script>
+</body>
+</html>
