@@ -29,11 +29,33 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}
 .p{border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
 .bad{color:var(--bad)}.ok{color:var(--ok)}
 #log div{padding:2px 0;overflow-wrap:anywhere}
+ol,ul{margin:.4em 0;padding-left:1.3em}
+li{margin:.35em 0}
 </style>
 </head>
 <body>
 <h1>Miitomo binary patcher</h1>
 <p class="m">Runs entirely in your browser. Load your own main Miitomo executable (<code>Payload/Miitomo.app/Miitomo</code> from your IPA). Nothing is uploaded and no game files are included here.</p>
+
+<section>
+  <h2>How to use</h2>
+  <ol>
+    <li>Get the <code>Miitomo</code> executable from your own IPA: rename the <code>.ipa</code> to <code>.zip</code>, extract it, and open <code>Payload/Miitomo.app/</code>. The Files app on iPhone can do this.<br><span class="m">Tip: a file manager like Filza can open <code>Miitomo.app</code> directly. The built-in Files app can't, so rename <code>Miitomo.app</code> to <code>Miitomo.zip</code> first, and rename it back to <code>Miitomo.app</code> when you're done.</span></li>
+    <li>Choose that <code>Miitomo</code> file in step 1 below. The log should say "Built-in patch matches this binary."</li>
+    <li>Tap <b>Patch and download</b>. You get a file named <code>Miitomo-patched</code>.</li>
+    <li>Rename it to <code>Miitomo</code> and put it back in <code>Payload/Miitomo.app/</code>, replacing the original.</li>
+    <li>Zip the <code>Payload</code> folder itself (not just its contents), rename the zip to <code>.ipa</code>, and sideload it. Patching breaks the code signature, so use a sideloading tool that re-signs apps.</li>
+  </ol>
+  <details>
+    <summary>Something not working?</summary>
+    <ul>
+      <li><b>The button stays grey and the log stays empty:</b> the page isn't running scripts. Open it in Safari or Chrome, not in a Files preview or an in-app viewer.</li>
+      <li><b>"Does not match this binary":</b> it's a different build of Miitomo, or it's already patched. Nothing is written. Try the advanced options.</li>
+      <li><b>"No 64-bit arm64 slice":</b> wrong file. Choose the main <code>Miitomo</code> executable, not the IPA.</li>
+      <li><b>Still crashing after install:</b> this patch fixes one call (UIWebView <code>dealloc</code> to <code>release</code>), so a different crash needs a different fix.</li>
+    </ul>
+  </details>
+</section>
 
 <section>
   <h2>1. Load your binary</h2>
