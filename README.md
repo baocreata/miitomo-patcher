@@ -3,4 +3,4 @@ A patcher for Miitomo to run on newer iOS versions. This is NOT Kaerutomo or Tom
 **This is only tested on iOS 27. Please open an issue to get help, Reports are welcome!**
 
 # What does this do?
-This patched the Miitomo binary to run on newer iOS versions. By patching the binary to call ```dealloc``` to ```release```.
+This patches the Miitomo binary to run on newer iOS versions. By patching the binary to call ```dealloc``` to ```release```.
